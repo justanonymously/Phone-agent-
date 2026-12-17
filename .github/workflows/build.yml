@@ -1,0 +1,492 @@
+name: Build Matrix Agent APK
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Write project
+        run: |
+          mkdir -p app/src/main/java/com/matrix/agent \
+                   app/src/main/res/xml \
+                   app/src/main/res/values
+
+          # ─────────────────────────────────────────────
+          # settings.gradle.kts
+          # ─────────────────────────────────────────────
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "Matrix"
+          include(":app")
+          EOF
+
+          # ─────────────────────────────────────────────
+          # Root build.gradle.kts
+          # ─────────────────────────────────────────────
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+
+          # ─────────────────────────────────────────────
+          # app/build.gradle.kts
+          # ─────────────────────────────────────────────
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.matrix.agent"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.matrix.agent"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 10
+                  versionName = "2.0.0-masterpiece"
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                  }
+              }
+          }
+
+          dependencies {
+              // No external libraries needed – pure Android + Kotlin
+          }
+          EOF
+
+          # ─────────────────────────────────────────────
+          # AndroidManifest.xml
+          # ─────────────────────────────────────────────
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
+              <uses-permission android:name="android.permission.VIBRATE"/>
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN"/>
+                      <category android:name="android.intent.category.LAUNCHER"/>
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.TTS_SERVICE"/>
+                  </intent>
+                  <intent>
+                      <action android:name="android.speech.RecognitionService"/>
+                  </intent>
+              </queries>
+
+              <application
+                  android:label="Matrix"
+                  android:icon="@android:drawable/ic_menu_manage"
+                  android:allowBackup="false"
+                  android:usesCleartextTraffic="true">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".AgentService"
+                      android:exported="false"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService"/>
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/agent"/>
+                  </service>
+
+              </application>
+          </manifest>
+          EOF
+
+          # ─────────────────────────────────────────────
+          # Accessibility config
+          # ─────────────────────────────────────────────
+          cat > app/src/main/res/xml/agent.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+              android:canRetrieveWindowContent="true"
+              android:canPerformGestures="true"
+              android:description="@string/accessibility_description"
+              android:notificationTimeout="100"
+              android:settingsActivity="com.matrix.agent.MainActivity"/>
+          EOF
+
+          # ─────────────────────────────────────────────
+          # strings.xml
+          # ─────────────────────────────────────────────
+          cat > app/src/main/res/values/strings.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">Matrix</string>
+              <string name="accessibility_description">Matrix Agent – AI that can see and control your screen to complete tasks for you.</string>
+          </resources>
+          EOF
+
+          # ─────────────────────────────────────────────
+          # MainActivity.kt  (much cleaner UI)
+          # ─────────────────────────────────────────────
+          cat > app/src/main/java/com/matrix/agent/MainActivity.kt <<'EOF'
+          package com.matrix.agent
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.speech.RecognizerIntent
+          import android.text.InputType
+          import android.view.Gravity
+          import android.widget.*
+          import android.graphics.Color
+          import android.graphics.Typeface
+
+          class MainActivity : Activity() {
+
+              private lateinit var taskInput: EditText
+              private val prefs by lazy { getSharedPreferences("matrix", MODE_PRIVATE) }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(48, 64, 48, 48)
+                      setBackgroundColor(Color.parseColor("#0F0F13"))
+                  }
+
+                  // Title
+                  root.addView(TextView(this).apply {
+                      text = "MATRIX AGENT"
+                      textSize = 26f
+                      setTextColor(Color.parseColor("#00FF9D"))
+                      typeface = Typeface.DEFAULT_BOLD
+                      gravity = Gravity.CENTER
+                      setPadding(0, 0, 0, 8)
+                  })
+
+                  root.addView(TextView(this).apply {
+                      text = "v2.0 Masterpiece"
+                      textSize = 13f
+                      setTextColor(Color.parseColor("#666666"))
+                      gravity = Gravity.CENTER
+                      setPadding(0, 0, 0, 32)
+                  })
+
+                  fun section(title: String) {
+                      root.addView(TextView(this).apply {
+                          text = title
+                          textSize = 14f
+                          setTextColor(Color.parseColor("#888888"))
+                          setPadding(0, 24, 0, 8)
+                      })
+                  }
+
+                  fun field(key: String, hint: String, default: String = "", password: Boolean = false): EditText {
+                      val et = EditText(this).apply {
+                          this.hint = hint
+                          setText(prefs.getString(key, default))
+                          setTextColor(Color.WHITE)
+                          setHintTextColor(Color.parseColor("#555555"))
+                          setBackgroundColor(Color.parseColor("#1A1A22"))
+                          setPadding(32, 28, 32, 28)
+                          if (password) {
+                              inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                          }
+                      }
+                      root.addView(et)
+                      return et
+                  }
+
+                  fun btn(label: String, color: String = "#00FF9D", onClick: () -> Unit): Button {
+                      val b = Button(this).apply {
+                          text = label
+                          setTextColor(Color.BLACK)
+                          setBackgroundColor(Color.parseColor(color))
+                          setOnClickListener { onClick() }
+                          setPadding(0, 28, 0, 28)
+                      }
+                      root.addView(b)
+                      return b
+                  }
+
+                  // ── Settings ──
+                  section("API CONFIGURATION")
+                  val urlField = field("url", "API Base URL", "https://generativelanguage.googleapis.com/v1beta/openai")
+                  val modelField = field("model", "Model name (e.g. gemini-2.0-flash)")
+                  val keyField = field("key", "API Key", password = true)
+
+                  section("TASK")
+                  taskInput = field("last_task", "What should I do?")
+
+                  // ── Actions ──
+                  section("ACTIONS")
+
+                  btn("Enable Screen Control") {
+                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                      toast("Find \"Matrix\" and turn it ON")
+                  }
+
+                  btn("Speak Task", "#3B82F6") {
+                      val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                          putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                          putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your task…")
+                      }
+                      try {
+                          startActivityForResult(intent, 77)
+                      } catch (e: Exception) {
+                          toast("Speech recognition not available")
+                      }
+                  }
+
+                  btn("▶  RUN AGENT", "#00FF9D") {
+                      // Save config
+                      prefs.edit()
+                          .putString("url", urlField.text.toString().trim())
+                          .putString("model", modelField.text.toString().trim())
+                          .putString("key", keyField.text.toString().trim())
+                          .putString("last_task", taskInput.text.toString().trim())
+                          .apply()
+
+                      val service = AgentService.instance
+                      if (service == null) {
+                          toast("Please enable Screen Control first")
+                          return@btn
+                      }
+                      if (taskInput.text.isNullOrBlank()) {
+                          toast("Please enter a task")
+                          return@btn
+                      }
+
+                      moveTaskToBack(true)
+                      service.startTask(taskInput.text.toString().trim())
+                  }
+
+                  btn("Export Last Session", "#6B7280") {
+                      val history = prefs.getString("last_session", null)
+                      if (history.isNullOrBlank()) {
+                          toast("No session to export yet")
+                      } else {
+                          val send = Intent(Intent.ACTION_SEND).apply {
+                              type = "text/plain"
+                              putExtra(Intent.EXTRA_SUBJECT, "Matrix Agent Session")
+                              putExtra(Intent.EXTRA_TEXT, history)
+                          }
+                          startActivity(Intent.createChooser(send, "Export session"))
+                      }
+                  }
+
+                  val scroll = ScrollView(this).apply {
+                      addView(root)
+                      setBackgroundColor(Color.parseColor("#0F0F13"))
+                  }
+                  setContentView(scroll)
+              }
+
+              private fun toast(msg: String) =
+                  Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+
+              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+                  super.onActivityResult(requestCode, resultCode, data)
+                  if (requestCode == 77 && resultCode == RESULT_OK) {
+                      data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                          ?.firstOrNull()
+                          ?.let { taskInput.setText(it) }
+                  }
+              }
+          }
+          EOF
+
+          # ─────────────────────────────────────────────
+          # AgentService.kt  – the masterpiece
+          # ─────────────────────────────────────────────
+          cat > app/src/main/java/com/matrix/agent/AgentService.kt <<'EOF'
+          package com.matrix.agent
+
+          import android.accessibilityservice.AccessibilityService
+          import android.accessibilityservice.GestureDescription
+          import android.app.AlertDialog
+          import android.content.Intent
+          import android.graphics.Color
+          import android.graphics.Path
+          import android.graphics.PixelFormat
+          import android.graphics.Rect
+          import android.graphics.drawable.GradientDrawable
+          import android.hardware.camera2.CameraCharacteristics
+          import android.hardware.camera2.CameraManager
+          import android.net.Uri
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.os.VibrationEffect
+          import android.os.Vibrator
+          import android.provider.AlarmClock
+          import android.speech.tts.TextToSpeech
+          import android.view.Gravity
+          import android.view.WindowManager
+          import android.view.accessibility.AccessibilityEvent
+          import android.view.accessibility.AccessibilityNodeInfo
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import android.widget.Toast
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
+          import java.util.Locale
+          import java.util.concurrent.CountDownLatch
+          import java.util.concurrent.TimeUnit
+          import java.util.concurrent.atomic.AtomicBoolean
+
+          class AgentService : AccessibilityService() {
+
+              companion object {
+                  @Volatile var instance: AgentService? = null
+              }
+
+              private val ui = Handler(Looper.getMainLooper())
+              private val nodes = mutableListOf<AccessibilityNodeInfo>()
+              private var tts: TextToSpeech? = null
+              private var worker: Thread? = null
+              private val running = AtomicBoolean(false)
+
+              // Overlay
+              private var overlayRoot: LinearLayout? = null
+              private var statusText: TextView? = null
+              private var stopButton: Button? = null
+
+              // Session
+              private val sessionLog = StringBuilder()
+              private var currentTask = ""
+
+              // Risk patterns
+              private val highRisk = Regex(
+                  "\\b(send|pay|buy|order|delete|remove|transfer|post|call|confirm|submit|install|purchase|checkout)\\b",
+                  RegexOption.IGNORE_CASE
+              )
+
+              // ─────────────────────────────────────────
+              // Lifecycle
+              // ─────────────────────────────────────────
+              override fun onServiceConnected() {
+                  instance = this
+                  tts = TextToSpeech(this) { status ->
+                      if (status == TextToSpeech.SUCCESS) {
+                          tts?.language = Locale.getDefault()
+                      }
+                  }
+              }
+
+              override fun onDestroy() {
+                  running.set(false)
+                  instance = null
+                  tts?.shutdown()
+                  removeOverlay()
+                  super.onDestroy()
+              }
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+              override fun onInterrupt() {}
+
+              // ─────────────────────────────────────────
+              // Public entry
+              // ─────────────────────────────────────────
+              fun startTask(task: String) {
+                  if (running.get() || task.isBlank()) return
+                  running.set(true)
+                  currentTask = task
+                  sessionLog.clear()
+                  sessionLog.append("TASK: $task\n\n")
+
+                  showOverlay()
+                  updateStatus("Starting…")
+
+                  worker = Thread {
+                      var finalResult = "Reached step limit"
+                      try {
+                          // 1. Ask for a high-level plan first
+                          val plan = askForPlan(task)
+                          sessionLog.append("PLAN:\n$plan\n\n")
+                          updateStatus("Plan ready")
+
+                          val history = mutableListOf<String>()
+                          var consecutiveFails = 0
+
+                          for (step in 1..40) {
+                              if (!running.get()) break
+                              Thread.sleep(1200)
+
+                              updateStatus("Step $step • Thinking…")
+                              val screen = captureScreen()
+                              val action = think(task, screen, history, plan)
+
+                              if (!running.get()) break
+
+                              val actionStr = action.toString()
+                              sessionLog.append("[$step] $actionStr\n")
+
+                              if (action.optString("a") == "done") {
+                                  finalResult = action.optString("text", "Done")
+                                  break
+                              }
+
+                              up
